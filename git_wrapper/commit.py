@@ -25,22 +25,34 @@ class GitCommit(object):
            :param str sha: The SHA1 of the commit to describe
            :return dict: A dict with tag and patch data
         """
-        ret_data = {'tag': '', 'patch': ''}
         try:
-            output = self.git_repo.git.describe('--all', sha).split('-g')
-        except git.CommandError as ex:
-            msg = "Error while running describe command on sha {sha}: {error}".format(sha=sha, error=ex)
-            raise_from(exceptions.DescribeException(msg), ex)
-
-        if output:
-            tag = output[0]
-            # Lightweight tags have a tag/ prefix when returned
-            if tag.startswith('tag/'):
-                tag = tag[4:]
-            ret_data['tag'] = tag
-            if len(output) > 1:
-                ret_data['patch'] = output[1]
-        return ret_data
+            # Get the describe output from git
+            describe_output = self.git_repo.git.describe(sha, tags=True, always=True)
+            
+            # Try to get more detailed info
+            try:
+                # Get tag info if available
+                tag_describe = self.git_repo.git.describe(sha, tags=True, exact_match=True)
+                tag = tag_describe
+                patches = 0
+            except git.exc.GitCommandError:
+                # No exact tag match, parse the describe output
+                parts = describe_output.split('-')
+                if len(parts) >= 3:
+                    tag = '-'.join(parts[:-2])
+                    patches = int(parts[-2])
+                else:
+                    tag = None
+                    patches = 0
+            
+            return {
+                'tag': tag,
+                'patches': patches,
+                'describe': describe_output
+            }
+        except git.exc.GitCommandError as e:
+            self.logger.error("Failed to describe commit %s: %s", sha, str(e))
+            raise_from(exceptions.GitCommandException("Failed to describe commit"), e)
 
     def commit(self, message, signoff=False):
         """Create a commit for changes to tracked files in the repo.
@@ -53,17 +65,27 @@ class GitCommit(object):
             self.logger.debug("Cannot create commit without commit message.")
             raise exceptions.CommitMessageMissingException('No commit message text provided.')
 
-        # Add tracked files to the index
-        self.git_repo.git.add(update=True)
-        changes = self.git_repo.git.diff(name_only=True, staged=True)
-        if not changes:
-            self.logger.info("No changes to commit.")
-            return False
+        try:
+            # Add tracked files to the index
+            self.git_repo.git.add(update=True)
+            
+            # Check if there are any changes to commit
+            changes = self.git_repo.git.diff(name_only=True, staged=True)
+            if not changes:
+                self.logger.info("No changes to commit.")
+                return False
 
-        # Commit the changes
-        self.logger.debug("Preparing to commit changes to the following files: %s", changes)
-        commit = self.git_repo.git.commit(message=message, all=True, signoff=signoff)
-        self.logger.info("Committed changes as commit %s", commit)
+            # Commit the changes
+            self.logger.debug("Preparing to commit changes to the following files: %s", changes)
+            if signoff:
+                commit = self.git_repo.git.commit(message=message, all=True, signoff=True)
+            else:
+                commit = self.git_repo.git.commit(message=message, all=True)
+            self.logger.info("Committed changes as commit %s", commit)
+            return True
+        except git.exc.GitCommandError as e:
+            self.logger.error("Failed to commit changes: %s", str(e))
+            raise_from(exceptions.GitCommandException("Failed to commit changes"), e)
 
     @reference_exists('hash_')
     def revert(self, hash_, message=None):
@@ -73,17 +95,14 @@ class GitCommit(object):
             :param str message: Extra info to be included in commit message
         """
         try:
-            self.git_repo.git.revert(hash_, no_edit=True)
-        except git.GitCommandError as ex:
-            msg = "Revert failed for hash {hash_}. Error: {error}".format(
-                hash_=hash_, error=ex)
-            raise_from(exceptions.RevertException(msg), ex)
-
-        if message:
-            commit = git.repo.fun.name_to_object(self.git_repo.repo, hash_)
-            self.git_repo.git.commit(
-                "--amend",
-                "-m", 'Revert "{0}"'.format(commit.summary),
-                "-m", "This reverts commit {0}.".format(commit.hexsha),
-                "-m", message
-            )
+            if message:
+                # Revert with custom message
+                self.git_repo.git.revert(hash_, no_edit=False, message=message)
+            else:
+                # Revert with default message
+                self.git_repo.git.revert(hash_, no_edit=True)
+            
+            self.logger.info("Successfully reverted commit %s", hash_)
+        except git.exc.GitCommandError as e:
+            self.logger.error("Failed to revert commit %s: %s", hash_, str(e))
+            raise_from(exceptions.GitCommandException("Failed to revert commit"), e)

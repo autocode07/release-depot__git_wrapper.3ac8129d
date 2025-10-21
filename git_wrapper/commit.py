@@ -73,17 +73,17 @@ class GitCommit(object):
             :param str message: Extra info to be included in commit message
         """
         try:
-            self.git_repo.git.revert(hash_, no_edit=True)
-        except git.GitCommandError as ex:
-            msg = "Revert failed for hash {hash_}. Error: {error}".format(
-                hash_=hash_, error=ex)
-            raise_from(exceptions.RevertException(msg), ex)
-
-        if message:
-            commit = git.repo.fun.name_to_object(self.git_repo.repo, hash_)
-            self.git_repo.git.commit(
-                "--amend",
-                "-m", 'Revert "{0}"'.format(commit.summary),
-                "-m", "This reverts commit {0}.".format(commit.hexsha),
-                "-m", message
-            )
+            self.logger.debug("Preparing to revert commit %s", hash_)
+        
+            # Perform the revert operation
+            if message:
+                commit_message = f"Revert \"{hash_}\"\n\n{message}"
+                self.git_repo.git.revert(hash_, no_edit=True, message=commit_message)
+            else:
+                self.git_repo.git.revert(hash_, no_edit=True)
+        
+            self.logger.info("Successfully reverted commit %s", hash_)
+        
+        except git.exc.GitCommandError as e:
+            self.logger.error("Failed to revert commit %s: %s", hash_, str(e))
+            raise_from(exceptions.RevertException(f"Failed to revert commit {hash_}"), e)

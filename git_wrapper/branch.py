@@ -194,7 +194,7 @@ class GitBranch(object):
 
     @reference_exists('hash_from')
     @reference_exists('hash_to')
-    def log_diff(self, hash_from, hash_to, pattern="$full_message"):
+    def log_diff(self, hash_from, hash_to, pattern='$full_message'):
         """Return a list of strings for log entries between two hashes.
 
            Any of the following placeholders may be used in the pattern:
@@ -211,39 +211,45 @@ class GitBranch(object):
            :param str hash_to: A commit hash
            :param str pattern: Formatter containing any of the placeholders above
         """
-        range_ = "{0}..{1}".format(hash_from, hash_to)
-        commits = self.git_repo.repo.iter_commits(range_)
-        if not commits:
-            return []
-
-        # Prepare patterns
-        author_tpl = Template("$name <$email>")
-        full_message_tpl = Template(
-            "commit $hash\nAuthor: $author\nDate: $date\n\n$message"
-        )
-
-        # Parse the user-provided pattern
-        log = []
-        line_tpl = Template(pattern)
-        for c in commits:
-            c_author = author_tpl.safe_substitute(name=c.author.name,
-                                                  email=c.author.email)
-            c_date = c.authored_datetime.strftime("%a %b %d %H:%M:%S %Y %z")
-
-            placeholders = {"short_hash": c.hexsha[0:7],
-                            "hash": c.hexsha,
-                            "message": c.message,
-                            "summary": c.summary,
-                            "author": c_author,
-                            "date": c_date}
-
-            full_message = full_message_tpl.safe_substitute(placeholders)
-            placeholders["full_message"] = full_message
-
-            line = line_tpl.safe_substitute(placeholders)
-            log.append(line)
-
-        return log
+        self.logger.debug("Getting log diff between %s and %s with pattern: %s", hash_from, hash_to, pattern)
+    
+        # Get commits between hash_from and hash_to
+        commit_range = "{}..{}".format(hash_from, hash_to)
+        commits = list(self.git_repo.repo.iter_commits(commit_range))
+    
+        result = []
+        template = Template(pattern)
+    
+        for commit in commits:
+            # Extract commit information
+            commit_hash = commit.hexsha
+            short_hash = commit.hexsha[:7]
+            message = commit.message.strip()
+            summary = message.split('\n')[0] if message else ''
+            author = str(commit.author)
+            date = commit.authored_datetime.strftime('%a %b %d %H:%M:%S %Y %z')
+        
+            # Create full_message similar to default git log output
+            full_message = "commit {}\nAuthor: {}\nDate:   {}\n\n    {}".format(
+                commit_hash, author, date, message.replace('\n', '\n    ')
+            )
+        
+            # Prepare substitution dictionary
+            substitutions = {
+                'hash': commit_hash,
+                'short_hash': short_hash,
+                'message': message,
+                'summary': summary,
+                'full_message': full_message,
+                'author': author,
+                'date': date
+            }
+        
+            # Apply template substitution
+            formatted_entry = template.safe_substitute(substitutions)
+            result.append(formatted_entry)
+    
+        return result
 
     def short_log_diff(self, hash_from, hash_to):
         """Return a list of strings for log entries between two hashes.

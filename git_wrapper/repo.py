@@ -49,11 +49,23 @@ class GitRepo(object):
             :param git.Repo repo: An already constructed git.Repo object to use
         """
         if repo is not None:
-            self.repo = repo
-        elif path != '':
-            self.repo = git.Repo(path)
+            # Use the provided repo object directly
+            self.__repo = repo
+        elif path:
+            # Create a repo object from the provided path
+            try:
+                expanded_path = os.path.realpath(os.path.expanduser(path))
+                self.__repo = git.Repo(expanded_path)
+            except (git.InvalidGitRepositoryError, git.NoSuchPathError) as ex:
+                msg = "Invalid git repository at path: {path}".format(path=path)
+                raise_from(exceptions.RepoCreationException(msg), ex)
         else:
-            raise Exception('No path or repo given')
+            # Neither repo nor path provided - try current directory
+            try:
+                self.__repo = git.Repo(os.getcwd())
+            except (git.InvalidGitRepositoryError, git.NoSuchPathError) as ex:
+                msg = "No valid git repository found at current directory"
+                raise_from(exceptions.RepoCreationException(msg), ex)
 
     @property
     def repo(self):
